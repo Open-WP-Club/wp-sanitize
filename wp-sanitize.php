@@ -186,8 +186,7 @@ class WP_Data_Sanitizer
     public function checkbox_callback($args)
     {
         $option = $args[0];
-        $checked = isset($this->options[$option]) ? checked($this->options[$option], true, false) : '';
-        echo '<input type="checkbox" id="' . $option . '" name="wp_data_sanitizer_options[' . $option . ']" value="1" ' . $checked . '/>';
+        echo '<input type="checkbox" id="' . esc_attr($option) . '" name="wp_data_sanitizer_options[' . esc_attr($option) . ']" value="1" ' . checked(! empty($this->options[$option]), true, false) . '/>';
     }
 
     public function enqueue_admin_scripts($hook)
@@ -214,7 +213,7 @@ class WP_Data_Sanitizer
         global $wpdb;
         $options = get_option('wp_data_sanitizer_options');
         $batch_size = 100;
-        $offset = intval($_POST['offset']);
+        $offset = isset($_POST['offset']) ? intval($_POST['offset']) : 0;
 
         $total = 0;
         $processed = 0;
@@ -223,7 +222,7 @@ class WP_Data_Sanitizer
         try {
             if ($options['sanitize_emails'] || $options['sanitize_usernames']) {
                 $total += $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}");
-                $users = $wpdb->get_results("SELECT ID, user_email FROM {$wpdb->users} LIMIT $offset, $batch_size");
+                $users = $wpdb->get_results($wpdb->prepare("SELECT ID, user_email FROM {$wpdb->users} LIMIT %d, %d", $offset, $batch_size));
                 foreach ($users as $user) {
                     $user_obj = new WP_User($user->ID);
                     $user_roles = $user_obj->roles;
@@ -259,7 +258,7 @@ class WP_Data_Sanitizer
 
             if ($options['sanitize_comments']) {
                 $total += $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comments}");
-                $comments = $wpdb->get_results("SELECT comment_ID FROM {$wpdb->comments} LIMIT $offset, $batch_size");
+                $comments = $wpdb->get_results($wpdb->prepare("SELECT comment_ID FROM {$wpdb->comments} LIMIT %d, %d", $offset, $batch_size));
                 foreach ($comments as $comment) {
                     $result = $wpdb->update(
                         $wpdb->comments,
@@ -348,7 +347,7 @@ class WP_Data_Sanitizer
   {
     global $wpdb;
     $total += $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}wc_orders");
-    $orders = $wpdb->get_results("SELECT id FROM {$wpdb->prefix}wc_orders LIMIT $offset, $batch_size");
+    $orders = $wpdb->get_results($wpdb->prepare("SELECT id FROM {$wpdb->prefix}wc_orders LIMIT %d, %d", $offset, $batch_size));
     foreach ($orders as $order) {
       $this->sanitize_wc_order($order->id);
       $processed++;
