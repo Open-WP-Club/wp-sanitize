@@ -8,13 +8,14 @@ jQuery(document).ready(function ($) {
     $button.prop("disabled", true).text("Sanitizing...");
     $progress.show();
 
-    function runBatch(offset) {
+    function runBatch(step, offset) {
       $.ajax({
         url: wpDataSanitizer.ajax_url,
         type: "POST",
         data: {
           action: "sanitize_batch",
           nonce: wpDataSanitizer.nonce,
+          step: step,
           offset: offset,
         },
         success: function (response) {
@@ -27,7 +28,7 @@ jQuery(document).ready(function ($) {
           $bar.css("width", percentage + "%");
           $status.html(
             "Processed <strong>" +
-              response.next_offset +
+              response.processed +
               "</strong> out of <strong>" +
               response.total +
               "</strong> items (" +
@@ -43,7 +44,7 @@ jQuery(document).ready(function ($) {
           }
 
           if (!response.done) {
-            runBatch(response.next_offset);
+            runBatch(response.step, response.offset);
           } else {
             $status.html(
               "<strong>Sanitization completed successfully!</strong>"
@@ -60,15 +61,13 @@ jQuery(document).ready(function ($) {
         error: function (jqXHR, textStatus, errorThrown) {
           handleError({
             message: "AJAX error: " + textStatus + " - " + errorThrown,
-            last_offset: offset,
           });
         },
       });
     }
 
     function handleError(errorData) {
-      var errorMessage =
-        "An error occurred. Last processed offset: " + errorData.last_offset;
+      var errorMessage = "An error occurred.";
       if (errorData.message) {
         errorMessage += "<br>Error message: " + errorData.message;
       }
@@ -81,6 +80,6 @@ jQuery(document).ready(function ($) {
       $button.prop("disabled", false).text("Start Sanitization");
     }
 
-    runBatch(0);
+    runBatch(0, 0);
   });
 });

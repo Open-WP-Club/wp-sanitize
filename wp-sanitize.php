@@ -1,13 +1,12 @@
 <?php
 /*
  * Plugin Name:             WP Data Sanitizer
- * Plugin URI:              https://github.com/Open-WP-Club/wp-internal-linking
+ * Plugin URI:              https://github.com/Open-WP-Club/wp-sanitize
  * Description:             Sanitizes data for staging environments with various options and batching, including WooCommerce support
- * Version:                 1.1.1
+ * Version:                 1.2.0
  * Author:                  Open WP Club
  * Author URI:              https://openwpclub.com
  * License:                 GPL-2.0 License
- * Requires Plugins:        
  * Requires at least:       6.0
  * Requires PHP:            7.4
  * Tested up to:            7.1.4
@@ -194,12 +193,48 @@ class WP_Data_Sanitizer
         if ('tools_page_wp-data-sanitizer' !== $hook) {
             return;
         }
-        wp_enqueue_script('wp-data-sanitizer-admin-js', plugins_url('assets/js/admin.js', __FILE__), array('jquery'), '1.2.0', true);
+        wp_enqueue_script('wp-data-sanitizer-admin-js', plugins_url('assets/js/admin.js', __FILE__), array('jquery'), '1.2.1', true);
         wp_localize_script('wp-data-sanitizer-admin-js', 'wpDataSanitizer', array(
             'ajax_url' => admin_url('admin-ajax.php'),
             'nonce' => wp_create_nonce('wp_data_sanitizer_nonce')
         ));
-        wp_enqueue_style('wp-data-sanitizer-admin-css', plugins_url('assets/css/admin.css', __FILE__), array(), '1.2.0');
+        wp_enqueue_style('wp-data-sanitizer-admin-css', plugins_url('assets/css/admin.css', __FILE__), array(), '1.2.1');
+    }
+
+    /**
+     * The enabled steps, in the order they run. Each step pages through its
+     * own items, so one data type never shifts the offset of another.
+     *
+     * @return string[]
+     */
+    private function enabled_steps($options)
+    {
+        $options = is_array($options) ? $options : array();
+        $on = function ($key) use ($options) {
+            return !empty($options[$key]);
+        };
+        $steps = array();
+        if ($on('sanitize_emails') || $on('sanitize_usernames')) {
+            $steps[] = 'users';
+        }
+        if ($on('sanitize_comments')) {
+            $steps[] = 'comments';
+        }
+        if ($this->is_woocommerce_active()) {
+            if ($on('sanitize_wc_orders')) {
+                $steps[] = 'wc_orders';
+            }
+            if ($on('sanitize_wc_reviews')) {
+                $steps[] = 'wc_reviews';
+            }
+            if ($on('sanitize_wc_coupons')) {
+                $steps[] = 'wc_coupons';
+            }
+            if ($on('sanitize_wc_subscriptions') && class_exists('WC_Subscriptions')) {
+                $steps[] = 'wc_subscriptions';
+            }
+        }
+        return $steps;
     }
 
     public function sanitize_batch()
@@ -210,112 +245,171 @@ class WP_Data_Sanitizer
             wp_die('Unauthorized');
         }
 
-        global $wpdb;
         $options = get_option('wp_data_sanitizer_options');
+        $steps = $this->enabled_steps($options);
         $batch_size = 100;
-        $offset = isset($_POST['offset']) ? intval($_POST['offset']) : 0;
-
-        $total = 0;
-        $processed = 0;
+        $step = isset($_POST['step']) ? absint($_POST['step']) : 0;
+        $offset = isset($_POST['offset']) ? absint($_POST['offset']) : 0;
         $error_log = array();
 
+        if (!isset($steps[$step])) {
+            wp_send_json(array('done' => true, 'progress' => 100, 'processed' => 0, 'total' => 0, 'error_log' => $error_log));
+        }
+
         try {
-            if ($options['sanitize_emails'] || $options['sanitize_usernames']) {
-                $total += $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}");
-                $users = $wpdb->get_results($wpdb->prepare("SELECT ID, user_email FROM {$wpdb->users} LIMIT %d, %d", $offset, $batch_size));
-                foreach ($users as $user) {
-                    $user_obj = new WP_User($user->ID);
-                    $user_roles = $user_obj->roles;
+            $count = $this->run_step($steps[$step], $options, $offset, $batch_size, $error_log);
 
-                    $should_sanitize = !array_intersect($user_roles, $this->excluded_roles);
-
-                    if ($should_sanitize) {
-                        if ($options['sanitize_emails']) {
-                            $sanitized_email = md5($user->user_email) . '@example.com';
-                            $result = $wpdb->update($wpdb->users, array('user_email' => $sanitized_email), array('ID' => $user->ID));
-                            if ($result === false) {
-                                $error_log[] = "Failed to update email for user ID: " . $user->ID;
-                            }
-                        }
-
-                        if ($options['sanitize_usernames']) {
-                            $result = $wpdb->update(
-                                $wpdb->users,
-                                array('user_login' => 'user_' . $user->ID, 'display_name' => 'User ' . $user->ID),
-                                array('ID' => $user->ID)
-                            );
-                            if ($result === false) {
-                                $error_log[] = "Failed to update username for user ID: " . $user->ID;
-                            }
-                        }
-                    } else {
-                        $error_log[] = "Skipped sanitization for user ID: " . $user->ID . " (excluded role)";
-                    }
-
-                    $processed++;
+            // Progress: the finished steps plus this one's offset.
+            $total = 0;
+            $before = 0;
+            foreach ($steps as $i => $name) {
+                $step_total = $this->count_step($name);
+                $total += $step_total;
+                if ($i < $step) {
+                    $before += $step_total;
                 }
             }
+            $done_items = $before + $offset + $count;
 
-            if ($options['sanitize_comments']) {
-                $total += $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comments}");
-                $comments = $wpdb->get_results($wpdb->prepare("SELECT comment_ID FROM {$wpdb->comments} LIMIT %d, %d", $offset, $batch_size));
-                foreach ($comments as $comment) {
-                    $result = $wpdb->update(
-                        $wpdb->comments,
-                        array('comment_content' => 'Sanitized comment ' . $comment->comment_ID),
-                        array('comment_ID' => $comment->comment_ID)
-                    );
-                    if ($result === false) {
-                        $error_log[] = "Failed to update content for comment ID: " . $comment->comment_ID;
-                    }
-                    $processed++;
-                }
+            if ($count < $batch_size) {
+                $step++;
+                $offset = 0;
+            } else {
+                $offset += $count;
             }
-
-            if ($this->is_woocommerce_active()) {
-                if ($options['sanitize_wc_orders']) {
-                    $this->sanitize_wc_orders_batch($offset, $batch_size, $total, $processed, $error_log);
-                }
-                if ($options['sanitize_wc_reviews']) {
-                    $this->sanitize_wc_reviews_batch($offset, $batch_size, $total, $processed, $error_log);
-                }
-                if ($options['sanitize_wc_coupons']) {
-                    $this->sanitize_wc_coupons_batch($offset, $batch_size, $total, $processed, $error_log);
-                }
-                if ($options['sanitize_wc_subscriptions'] && class_exists('WC_Subscriptions')) {
-                    $this->sanitize_wc_subscriptions_batch($offset, $batch_size, $total, $processed, $error_log);
-                }
-            }
-
-            $progress = ($offset + $processed) / $total * 100;
-            $done = ($offset + $processed) >= $total;
+            $done = !isset($steps[$step]);
 
             wp_send_json(array(
-                'processed' => $processed,
+                'processed' => $done_items,
                 'total' => $total,
-                'progress' => $progress,
+                'progress' => $done ? 100 : ($total > 0 ? min(99, $done_items / $total * 100) : 0),
                 'done' => $done,
                 'error_log' => $error_log,
-                'last_offset' => $offset,
-                'next_offset' => $offset + $processed
+                'step' => $step,
+                'offset' => $offset,
             ));
         } catch (Exception $e) {
             wp_send_json_error(array(
                 'message' => $e->getMessage(),
-                'last_offset' => $offset,
-                'processed' => $processed,
-                'error_log' => $error_log
+                'step' => $step,
+                'offset' => $offset,
+                'error_log' => $error_log,
             ));
         }
     }
 
-    private function sanitize_wc_order($order_id)
+    /**
+     * Sanitize one batch of a step.
+     *
+     * @return int how many items the batch read; fewer than $limit ends the step
+     */
+    private function run_step($step, $options, $offset, $limit, &$error_log)
     {
-        $order = wc_get_order($order_id);
-        if (!$order) {
-            return;
+        switch ($step) {
+            case 'users':
+                return $this->sanitize_users_batch($options, $offset, $limit, $error_log);
+            case 'comments':
+                return $this->sanitize_comments_batch($offset, $limit, $error_log);
+            case 'wc_orders':
+                return $this->sanitize_orders_batch('shop_order', $offset, $limit, $error_log);
+            case 'wc_reviews':
+                return $this->sanitize_wc_reviews_batch($offset, $limit, $error_log);
+            case 'wc_coupons':
+                return $this->sanitize_wc_coupons_batch($offset, $limit, $error_log);
+            case 'wc_subscriptions':
+                return $this->sanitize_orders_batch('shop_subscription', $offset, $limit, $error_log);
         }
+        return 0;
+    }
 
+    private function count_step($step)
+    {
+        global $wpdb;
+        switch ($step) {
+            case 'users':
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+                return (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->users}");
+            case 'comments':
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+                return (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->comments}");
+            case 'wc_orders':
+            case 'wc_subscriptions':
+                $result = wc_get_orders(array(
+                    'type' => $step === 'wc_orders' ? 'shop_order' : 'shop_subscription',
+                    'status' => 'any',
+                    'limit' => 1,
+                    'paginate' => true,
+                    'return' => 'ids',
+                ));
+                return (int) $result->total;
+            case 'wc_reviews':
+                return (int) get_comments(array('post_type' => 'product', 'count' => true));
+            case 'wc_coupons':
+                $query = new WP_Query(array('post_type' => 'shop_coupon', 'post_status' => 'any', 'posts_per_page' => 1, 'fields' => 'ids'));
+                return (int) $query->found_posts;
+        }
+        return 0;
+    }
+
+    private function sanitize_users_batch($options, $offset, $limit, &$error_log)
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $users = $wpdb->get_results($wpdb->prepare("SELECT ID, user_email FROM {$wpdb->users} ORDER BY ID LIMIT %d, %d", $offset, $limit));
+        foreach ($users as $user) {
+            $user_obj = new WP_User($user->ID);
+            if (array_intersect($user_obj->roles, $this->excluded_roles)) {
+                $error_log[] = "Skipped sanitization for user ID: " . $user->ID . " (excluded role)";
+                continue;
+            }
+
+            if (!empty($options['sanitize_emails'])) {
+                $sanitized_email = md5($user->user_email) . '@example.com';
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+                $result = $wpdb->update($wpdb->users, array('user_email' => $sanitized_email), array('ID' => $user->ID));
+                if ($result === false) {
+                    $error_log[] = "Failed to update email for user ID: " . $user->ID;
+                }
+            }
+
+            if (!empty($options['sanitize_usernames'])) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+                $result = $wpdb->update(
+                    $wpdb->users,
+                    array('user_login' => 'user_' . $user->ID, 'display_name' => 'User ' . $user->ID),
+                    array('ID' => $user->ID)
+                );
+                if ($result === false) {
+                    $error_log[] = "Failed to update username for user ID: " . $user->ID;
+                }
+            }
+            clean_user_cache($user_obj);
+        }
+        return count($users);
+    }
+
+    private function sanitize_comments_batch($offset, $limit, &$error_log)
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $comments = $wpdb->get_results($wpdb->prepare("SELECT comment_ID FROM {$wpdb->comments} ORDER BY comment_ID LIMIT %d, %d", $offset, $limit));
+        foreach ($comments as $comment) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+            $result = $wpdb->update(
+                $wpdb->comments,
+                array('comment_content' => 'Sanitized comment ' . $comment->comment_ID),
+                array('comment_ID' => $comment->comment_ID)
+            );
+            if ($result === false) {
+                $error_log[] = "Failed to update content for comment ID: " . $comment->comment_ID;
+            }
+            clean_comment_cache($comment->comment_ID);
+        }
+        return count($comments);
+    }
+
+    private function sanitize_wc_order($order)
+    {
         // Sanitize billing information
         $order->set_billing_first_name('John');
         $order->set_billing_last_name('Doe');
@@ -326,7 +420,7 @@ class WP_Data_Sanitizer
         $order->set_billing_state('CA');
         $order->set_billing_postcode('12345');
         $order->set_billing_country('US');
-        $order->set_billing_email('john.doe' . $order_id . '@example.com');
+        $order->set_billing_email('john.doe' . $order->get_id() . '@example.com');
         $order->set_billing_phone('555-123-4567');
 
         // Sanitize shipping information
@@ -339,31 +433,47 @@ class WP_Data_Sanitizer
         $order->set_shipping_state('NY');
         $order->set_shipping_postcode('67890');
         $order->set_shipping_country('US');
+        $order->set_customer_ip_address('127.0.0.1');
+        $order->set_customer_user_agent('');
 
         $order->save();
     }
 
-  private function sanitize_wc_orders_batch($offset, $batch_size, &$total, &$processed, &$error_log)
-  {
-    global $wpdb;
-    $total += $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}wc_orders");
-    $orders = $wpdb->get_results($wpdb->prepare("SELECT id FROM {$wpdb->prefix}wc_orders LIMIT %d, %d", $offset, $batch_size));
-    foreach ($orders as $order) {
-      $this->sanitize_wc_order($order->id);
-      $processed++;
+    /**
+     * Orders or subscriptions, read through WooCommerce so it works with both
+     * HPOS and posts storage. Refunds are left out: they have no addresses.
+     */
+    private function sanitize_orders_batch($type, $offset, $limit, &$error_log)
+    {
+        $ids = wc_get_orders(array(
+            'type' => $type,
+            'status' => 'any',
+            'limit' => $limit,
+            'offset' => $offset,
+            'orderby' => 'ID',
+            'order' => 'ASC',
+            'return' => 'ids',
+        ));
+        foreach ($ids as $id) {
+            $order = wc_get_order($id);
+            if (!$order || !method_exists($order, 'set_billing_first_name')) {
+                $error_log[] = "Failed to load order ID: " . $id;
+                continue;
+            }
+            $this->sanitize_wc_order($order);
+        }
+        return count($ids);
     }
-  }
 
-  private function sanitize_wc_reviews_batch($offset, $batch_size, &$total, &$processed, &$error_log)
+  private function sanitize_wc_reviews_batch($offset, $limit, &$error_log)
   {
-    $args = array(
+    $reviews = get_comments(array(
       'post_type' => 'product',
-      'status' => 'approve',
-      'number' => $batch_size,
+      'number' => $limit,
       'offset' => $offset,
-    );
-    $total += get_comments(array_merge($args, array('count' => true)));
-    $reviews = get_comments($args);
+      'orderby' => 'comment_ID',
+      'order' => 'ASC',
+    ));
 
     foreach ($reviews as $review) {
       $sanitized_content = 'Sanitized review for product ID: ' . $review->comment_post_ID;
@@ -376,19 +486,20 @@ class WP_Data_Sanitizer
       if ($result === false) {
         $error_log[] = "Failed to update review ID: " . $review->comment_ID;
       }
-      $processed++;
     }
+    return count($reviews);
   }
 
-  private function sanitize_wc_coupons_batch($offset, $batch_size, &$total, &$processed, &$error_log)
+  private function sanitize_wc_coupons_batch($offset, $limit, &$error_log)
   {
-    $args = array(
+    $coupons = get_posts(array(
       'post_type' => 'shop_coupon',
-      'posts_per_page' => $batch_size,
+      'post_status' => 'any',
+      'posts_per_page' => $limit,
       'offset' => $offset,
-    );
-    $total += wp_count_posts('shop_coupon')->publish;
-    $coupons = get_posts($args);
+      'orderby' => 'ID',
+      'order' => 'ASC',
+    ));
 
     foreach ($coupons as $coupon) {
       $sanitized_code = 'SANITIZED_' . $coupon->ID;
@@ -403,46 +514,8 @@ class WP_Data_Sanitizer
         update_post_meta($coupon->ID, 'coupon_amount', '0');
         update_post_meta($coupon->ID, 'customer_email', array());
       }
-      $processed++;
     }
-  }
-
-  private function sanitize_wc_subscriptions_batch($offset, $batch_size, &$total, &$processed, &$error_log)
-  {
-    if (!class_exists('WC_Subscriptions')) {
-      return;
-    }
-
-    $args = array(
-      'post_type' => 'shop_subscription',
-      'posts_per_page' => $batch_size,
-      'offset' => $offset,
-    );
-    $total += wp_count_posts('shop_subscription')->publish;
-    $subscriptions = get_posts($args);
-
-    foreach ($subscriptions as $subscription) {
-      $wc_subscription = wcs_get_subscription($subscription->ID);
-      if ($wc_subscription) {
-        $wc_subscription->set_billing_first_name('John');
-        $wc_subscription->set_billing_last_name('Doe');
-        $wc_subscription->set_billing_company('Example Company');
-        $wc_subscription->set_billing_address_1('123 Main St');
-        $wc_subscription->set_billing_city('Anytown');
-        $wc_subscription->set_billing_state('CA');
-        $wc_subscription->set_billing_postcode('12345');
-        $wc_subscription->set_billing_country('US');
-        $wc_subscription->set_billing_email('john.doe' . $subscription->ID . '@example.com');
-        $wc_subscription->set_billing_phone('555-123-4567');
-        $result = $wc_subscription->save();
-        if (is_wp_error($result)) {
-          $error_log[] = "Failed to update subscription ID: " . $subscription->ID . ". Error: " . $result->get_error_message();
-        }
-      } else {
-        $error_log[] = "Failed to get subscription object for ID: " . $subscription->ID;
-      }
-      $processed++;
-    }
+    return count($coupons);
   }
 
   private function is_woocommerce_active()
