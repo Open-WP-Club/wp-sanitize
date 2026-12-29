@@ -3,7 +3,7 @@
  * Plugin Name:             WP Data Sanitizer
  * Plugin URI:              https://github.com/Open-WP-Club/wp-sanitize
  * Description:             Sanitizes data for staging environments with various options and batching, including WooCommerce support
- * Version:                 1.2.0
+ * Version:                 1.3.0
  * Author:                  Open WP Club
  * Author URI:              https://openwpclub.com
  * License:                 GPL-2.0 License
