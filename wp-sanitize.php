@@ -100,6 +100,30 @@ class WP_Data_Sanitizer
             'wp-data-sanitizer-admin'
         );
 
+        register_setting(
+            'wp_data_sanitizer_options_group',
+            'wp_data_sanitizer_keep_data',
+            array(
+                'type'              => 'string',
+                'default'           => 'no',
+                'sanitize_callback' => static fn( $value ) => 'yes' === $value ? 'yes' : 'no',
+            )
+        );
+        add_settings_field(
+            'wp_data_sanitizer_keep_data',
+            __( 'Uninstall', 'wp-sanitize' ),
+            static function () {
+                printf(
+                    '<label><input type="checkbox" name="wp_data_sanitizer_keep_data" value="yes" %1$s /> %2$s</label><p class="description">%3$s</p>',
+                    checked( 'yes', get_option( 'wp_data_sanitizer_keep_data' ), false ),
+                    esc_html__( 'Keep data when the plugin is deleted', 'wp-sanitize' ),
+                    esc_html__( 'When unticked, deleting the plugin from the Plugins screen also removes its settings and data.', 'wp-sanitize' )
+                );
+            },
+            'wp-data-sanitizer-admin',
+            'wp_data_sanitizer_setting_section'
+        );
+
         add_settings_field(
             'sanitize_emails',
             'Sanitize Emails',
