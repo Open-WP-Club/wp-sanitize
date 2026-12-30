@@ -18,6 +18,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly
 }
 
+define( 'WP_SANITIZE_VERSION', '1.3.0' );
+
 class WP_Data_Sanitizer {
 
 	private static $instance = null;
@@ -212,7 +214,7 @@ class WP_Data_Sanitizer {
 		if ( 'tools_page_wp-data-sanitizer' !== $hook ) {
 			return;
 		}
-		wp_enqueue_script( 'wp-data-sanitizer-admin-js', plugins_url( 'assets/js/admin.js', __FILE__ ), array( 'jquery' ), '1.2.1', true );
+		wp_enqueue_script( 'wp-data-sanitizer-admin-js', plugins_url( 'assets/js/admin.js', __FILE__ ), array( 'jquery' ), WP_SANITIZE_VERSION, true );
 		wp_localize_script(
 			'wp-data-sanitizer-admin-js',
 			'wpDataSanitizer',
@@ -221,7 +223,7 @@ class WP_Data_Sanitizer {
 				'nonce'    => wp_create_nonce( 'wp_data_sanitizer_nonce' ),
 			)
 		);
-		wp_enqueue_style( 'wp-data-sanitizer-admin-css', plugins_url( 'assets/css/admin.css', __FILE__ ), array(), '1.2.1' );
+		wp_enqueue_style( 'wp-data-sanitizer-admin-css', plugins_url( 'assets/css/admin.css', __FILE__ ), array(), WP_SANITIZE_VERSION );
 	}
 
 	/**
