@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpcs-baseline version="3.13.6">
+<violation file="uninstall.php" sniff="WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound" signature="36dbc85d16ae679dedc1af675a9982790cfe1c25"/>
+<violation file="uninstall.php" sniff="WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound" signature="e4077c18550d251a532ae1c25a70a8418cc5a121"/>
+<violation file="wp-sanitize.php" sniff="WordPress.Files.FileName.InvalidClassFileName" signature="9b1ff5319537dd962d95dfceba4885a69f4e7116"/>
+<violation file="wp-sanitize.php" sniff="WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound" signature="5234ac923aca662968de7dfb86e8bfe252340563"/>
+<violation file="wp-sanitize.php" sniff="WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound" signature="c4472d13944cbcea9a9251a463073772c07c34a9"/>
+<violation file="wp-sanitize.php" sniff="WordPress.PHP.YodaConditions.NotYoda" signature="62af4e6807228e339bec29f0cde62163a918aa0f"/>
+<violation file="wp-sanitize.php" sniff="WordPress.PHP.YodaConditions.NotYoda" signature="a8ef9f4531f99f335b32d3638e0ffc289988b62b"/>
+<violation file="wp-sanitize.php" sniff="WordPress.PHP.YodaConditions.NotYoda" signature="ce30eab5e74522406d4a530dfa58a93807b6a2e3"/>
+<violation file="wp-sanitize.php" sniff="WordPress.PHP.YodaConditions.NotYoda" signature="d56719f68df07c837339688ad7fdd83d006cff34"/>
+<violation file="wp-sanitize.php" sniff="WordPress.PHP.YodaConditions.NotYoda" signature="e7f8b8883395869a86c13a830147429a5a932061"/>
+<violation file="wp-sanitize.php" sniff="WordPress.PHP.YodaConditions.NotYoda" signature="ef260f0e9b8ca46eb8b900256eeb465e05e97e26"/>
+</phpcs-baseline>
+

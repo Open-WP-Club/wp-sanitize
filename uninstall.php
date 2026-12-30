@@ -27,7 +27,12 @@ function wp_data_sanitizer_uninstall_site() {
 }
 
 if ( is_multisite() ) {
-	foreach ( get_sites( array( 'fields' => 'ids', 'number' => 0 ) ) as $wp_data_sanitizer_site_id ) {
+	foreach ( get_sites(
+		array(
+			'fields' => 'ids',
+			'number' => 0,
+		)
+	) as $wp_data_sanitizer_site_id ) {
 		switch_to_blog( $wp_data_sanitizer_site_id );
 		wp_data_sanitizer_uninstall_site();
 		restore_current_blog();
